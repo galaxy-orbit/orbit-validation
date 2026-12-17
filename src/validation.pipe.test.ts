@@ -76,6 +76,36 @@ describe('ValidationPipe', () => {
   });
 });
 
+describe('ValidationPipe scope', () => {
+  test('validates only the scoped argument kind', async () => {
+    const schema = fakeZodSchema((v: any) =>
+      typeof v === 'object' && v?.name
+        ? { ok: true, data: v }
+        : { ok: false, data: undefined, issues: [{ path: ['name'], message: 'required' }] }
+    );
+    const pipe = new ValidationPipe({ schema, scope: 'body' });
+
+    expect(await pipe.transform({ name: 'orbit' }, { type: 'body' })).toEqual({ name: 'orbit' });
+    // @Param('id') is left untouched even though it is not an object with a name.
+    expect(await pipe.transform('123', { type: 'param', data: 'id' })).toBe('123');
+    expect(await pipe.transform('?x=1', { type: 'query' })).toBe('?x=1');
+  });
+
+  test('accepts an array of scopes', async () => {
+    let calls = 0;
+    const schema = fakeZodSchema((v: any) => {
+      calls++;
+      return { ok: true, data: v };
+    });
+    const pipe = new ValidationPipe({ schema, scope: ['body', 'query'] });
+
+    await pipe.transform({ a: 1 }, { type: 'body' });
+    await pipe.transform({ b: 2 }, { type: 'query' });
+    await pipe.transform('id', { type: 'param' });
+    expect(calls).toBe(2);
+  });
+});
+
 describe('ZodValidationPipe', () => {
   test('throws BadRequestException with formatted errors', () => {
     const schema = fakeZodSchema(() => ({
@@ -94,6 +124,21 @@ describe('ZodValidationPipe', () => {
     const schema = fakeZodSchema((v: any) => ({ ok: true, data: { ...v, normalized: true } }));
     const pipe = new ZodValidationPipe(schema as any);
     expect(pipe.transform({ a: 1 }, meta)).toEqual({ a: 1, normalized: true });
+  });
+});
+
+describe('ZodValidationPipe scope', () => {
+  test('skips parameters outside the scope and validates inside it', () => {
+    const schema = fakeZodSchema((v: any) =>
+      typeof v === 'string' && v.length > 0
+        ? { ok: true, data: v.toUpperCase() }
+        : { ok: false, data: undefined, issues: [{ path: [], message: 'empty' }] }
+    );
+    const pipe = new ZodValidationPipe(schema as any, 'param');
+
+    expect(pipe.transform('abc', { type: 'param', data: 'id' })).toBe('ABC');
+    expect(pipe.transform('', { type: 'body' })).toBe('');
+    expect(() => pipe.transform('', { type: 'param', data: 'id' })).toThrow();
   });
 });
 

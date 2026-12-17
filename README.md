@@ -10,9 +10,6 @@ Part of the [Orbit framework](https://github.com/galaxy-orbit/packages) — a Ne
 ```bash
 bun add @galaxy-stack/orbit-validation
 ```
-
-# @galaxy-stack/orbit-validation
-
 ## Mô tả
 Module validation cho Orbit với ValidationPipe và tích hợp Zod.
 
