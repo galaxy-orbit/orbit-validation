@@ -124,19 +124,78 @@ class CreateUserDto {
 
 ## Error Response
 
+ValidationPipe/ZodValidationPipe ném `BadRequestException` (HTTP 400). Message được format từ các
+issue của Zod theo dạng `path: message; path: message` (issue không có path dùng `value`):
+
+- `ValidationPipe` (với `schema` / `metadata.schema` / DTO class): message là
+  `"email: Invalid email; age: Expected number, received string"`.
+  - `disableErrorMessages: true` → message chỉ còn `'Validation failed'`.
+  - `exceptionFactory(errors: string[])` nhận mảng `["email: ...", "age: ..."]` và trả exception tùy ý.
+- `ZodValidationPipe`: message có prefix `'Validation failed: '`, vd
+  `"Validation failed: email: Invalid email; age: Expected number, received string"`.
+- HTTP 400 mặc định của pipeline Orbit (không có filter) chỉ gồm `statusCode` + `message`:
+
 ```json
 {
   "statusCode": 400,
-  "message": "Validation failed",
-  "errors": [
-    {
-      "field": "email",
-      "message": "Invalid email format"
-    },
-    {
-      "field": "age",
-      "message": "Must be a positive integer"
-    }
-  ]
+  "message": "email: Invalid email; age: Expected number, received string"
 }
+```
+
+  Muốn body giàu chi tiết hơn (hoặc `error: 'Bad Request'`) hãy dùng `exceptionFactory` / filter tùy
+  chỉnh; `exception.toJSON()` của `HttpException` trả `{ statusCode, message, error }`.
+- Mỗi issue gồm `path` (nối bằng dấu chấm, vd `user.email`) và `message`; `path` rỗng → `value`.
+- `ValidationPipe` mặc định `transform: true` (trả dữ liệu đã parse). `scope` giới hạn loại tham số
+  được validate. `whitelist`, `forbidNonWhitelisted` và `errorHttpStatusCode` được chấp nhận để tương
+  thích NestJS nhưng **không được thực thi** (Zod 4 đã tự strip unknown keys theo mặc định); lỗi luôn
+  ném `BadRequestException` (400) trừ khi `exceptionFactory` trả lỗi khác.
+- Khi không truyền schema nào (không có option `schema`, không có `metadata.schema`, metatype không có
+  `.schema`), `ValidationPipe` trả nguyên giá trị; `ZodValidationPipe` chỉ bỏ qua `undefined`.
+
+### Zod 4
+
+Package hỗ trợ **Zod 3 và Zod 4**:
+
+```json
+"peerDependencies": {
+  "zod": "^3.0.0 || ^4.6.6"
+},
+"peerDependenciesMeta": {
+  "zod": { "optional": true }
+}
+```
+
+- `ZodValidationPipe` / `createZodDto` (re-export từ `@galaxy-stack/orbit-common`) chỉ yêu cầu schema có
+  `safeParse` (và `.parse` cho `createZodDto`), nên hoạt động với cả Zod 3 và Zod 4 mà không cần cấu hình.
+- Với Zod 4, lỗi nằm ở `error.issues` (Zod 3 dùng `error.errors`); pipe đọc đúng cả hai.
+- Zod 4 transform/coercion (`z.coerce.number()`, `.transform()`, `.default()`) được áp dụng: pipe trả
+  về dữ liệu đã parse/transform thay vì dữ liệu gốc.
+- Zod 4 mặc định strip unknown keys khi `z.object(...)` parse (không cần `whitelist`); muốn giữ unknown
+  keys dùng `z.looseObject()` / `.passthrough()`.
+- Dev/test của package chạy trên `zod@^4.6.6`; test suite có bộ test Zod 4 riêng
+  (`src/zod4.test.ts`).
+- Nếu ứng dụng dùng Zod 3, không cần đổi gì — peer range vẫn bao gồm `^3.0.0`.
+
+Ví dụ với Zod 4:
+
+```typescript
+import { z } from 'zod';
+import { ZodValidationPipe, createZodDto } from '@galaxy-stack/orbit-validation';
+
+const CreateUserSchema = z.object({
+  name: z.string().min(2),
+  age: z.coerce.number().int().positive().optional(),
+});
+type CreateUserDto = z.infer<typeof CreateUserSchema>;
+
+@Controller('users')
+class UserController {
+  @Post()
+  createUser(@Body(new ZodValidationPipe(CreateUserSchema)) data: CreateUserDto) {
+    return data;
+  }
+}
+
+// createZodDto: class DTO bọc schema, .parse() ném ZodError, dùng được với ValidationPipe
+class CreateUserDtoClass extends createZodDto(CreateUserSchema) {}
 ```
